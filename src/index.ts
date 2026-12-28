@@ -7,49 +7,59 @@ import { MarketScanner } from "./scanner/MarketScanner.js";
 import { ExecutionIntelligence } from "./execution/ExecutionIntelligence.js";
 import { StrategyTournament } from "./tournament/StrategyTournament.js";
 import { ClaudeReviewCycle } from "./review/ClaudeReviewCycle.js";
-import { ScalpingEngine } from "./engines/scalping/ScalpingEngine.js";
+import { MeanReversionScalper } from "./engines/scalping/MeanReversionScalper.js";
 import { IntradayEngine } from "./engines/intraday/IntradayEngine.js";
+import { PaperMarketData } from "./market/PaperMarketData.js";
+import { PaperBroker } from "./market/PaperBroker.js";
+import { PaperTradingLoop } from "./trading/PaperTradingLoop.js";
+import { startDashboard } from "./dashboard/server.js";
 
 /**
- * Nintey5 Capital — System Bootstrap
+ * Nintey5 Capital — Bootstrap
  *
- * This file wires the core components together.
- * No live trading happens here yet — it establishes the architecture.
+ * Starts paper market data, risk-gated trading loop, and dashboard.
  */
 
 async function main() {
-  console.log("Nintey5 Capital — initializing...\n");
+  console.log("══════════════════════════════════════════");
+  console.log("  Nintey5 Capital");
+  console.log("  Fee-aware · Selective · Net-profit first");
+  console.log("══════════════════════════════════════════\n");
 
-  // --- Capital ---
-  const ledger = new CapitalLedger(100, 0); // start with $100 trading equity, $0 deposits
+  // --- Capital (two ledgers) ---
+  const ledger = new CapitalLedger(100, 0); // $100 trading equity, $0 deposits
 
   // --- Risk & Edge ---
   const edgeCalculator = new EdgeCalculator(5, 2); // 5 bps taker, 2 bps maker
 
   const riskEngine = new RiskEngine(
     {
-      minRiskPerTrade: 0.0025,   // 0.25%
-      maxRiskPerTrade: 0.005,    // 0.5%
-      maxDailyDrawdown: 0.03,    // 3%
-      maxWeeklyDrawdown: 0.07,   // 7%
+      minRiskPerTrade: 0.0025,
+      maxRiskPerTrade: 0.005,
+      maxDailyDrawdown: 0.03,
+      maxWeeklyDrawdown: 0.07,
       maxLeverage: 5,
     },
     edgeCalculator,
     () => ledger.snapshot()
   );
 
-  // --- Leverage ---
   const leverageManager = new LeverageManager({
     maxLeverage: 5,
     minLeverage: 1,
   });
 
-  // --- Market intelligence ---
+  // --- Market layer ---
+  const symbols = ["BTCUSDT", "ETHUSDT"];
+  const marketData = new PaperMarketData(symbols);
+  const broker = new PaperBroker(100, (sym) => marketData.getSnapshot(sym));
+
+  // --- Intelligence ---
   const scanner = new MarketScanner();
   const executionIntel = new ExecutionIntelligence(edgeCalculator);
 
   // --- Strategies ---
-  const scalper = new ScalpingEngine();
+  const scalper = new MeanReversionScalper();
   const intraday = new IntradayEngine();
 
   const tournament = new StrategyTournament();
@@ -59,34 +69,41 @@ async function main() {
   // --- Claude review (analysis only) ---
   const reviewCycle = new ClaudeReviewCycle();
 
-  // --- Status ---
+  // --- Paper trading loop ---
+  const loop = new PaperTradingLoop(
+    marketData,
+    broker,
+    [scalper], // start with scalper only
+    riskEngine,
+    leverageManager,
+    ledger,
+    scanner,
+    executionIntel,
+    symbols
+  );
+
+  // --- Dashboard ---
+  const port = Number(process.env.PORT) || 3847;
+  startDashboard(port, loop, ledger, riskEngine, leverageManager);
+
+  // --- Start ---
+  loop.start();
+
   const capital = ledger.snapshot();
-  console.log("Capital Ledger");
+  console.log("Capital");
   console.log(`  Trading equity : $${capital.tradingEquity.toFixed(2)}`);
   console.log(`  Deposited      : $${capital.depositedCapital.toFixed(2)}`);
-  console.log(`  Total          : $${capital.totalEquity.toFixed(2)}`);
   console.log("");
-
-  console.log("Risk Limits");
-  const limits = riskEngine.getLimits();
-  console.log(`  Risk per trade : ${(limits.minRiskPerTrade * 100).toFixed(2)}% – ${(limits.maxRiskPerTrade * 100).toFixed(2)}%`);
-  console.log(`  Max daily DD   : ${(limits.maxDailyDrawdown * 100).toFixed(1)}%`);
-  console.log(`  Max weekly DD  : ${(limits.maxWeeklyDrawdown * 100).toFixed(1)}%`);
-  console.log(`  Max leverage   : ${limits.maxLeverage}x`);
+  console.log("Risk");
+  console.log(`  Per trade      : 0.25% – 0.50%");
+  console.log(`  Max leverage   : 5x (auto-adjusted inside range)");
   console.log("");
-
-  console.log("Leverage Manager");
-  const levCfg = leverageManager.getConfig();
-  console.log(`  Allowed range  : ${levCfg.minLeverage ?? 1}x – ${levCfg.maxLeverage}x`);
+  console.log("Engines");
+  console.log(`  • ${scalper.name}`);
+  console.log(`  • ${intraday.name} (registered, not yet active in loop)");
   console.log("");
-
-  console.log("Engines registered");
-  console.log(`  • ${scalper.name} (${scalper.type})`);
-  console.log(`  • ${intraday.name} (${intraday.type})`);
-  console.log("");
-
-  console.log("System ready. Hard rules active. Claude has no execution authority.");
-  console.log("Waiting for market data / strategy development...\n");
+  console.log("Claude has zero execution or risk-override authority.");
+  console.log(`Dashboard → http://localhost:${port}\n");
 }
 
 main().catch((err) => {

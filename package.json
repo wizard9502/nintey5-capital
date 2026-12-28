@@ -3,11 +3,11 @@
   "version": "0.1.0",
   "description": "Fee-aware scalping + intraday trading system optimized for net profitability",
   "main": "dist/index.js",
+  "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "test": "vitest",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [
@@ -26,7 +26,6 @@
   "devDependencies": {
     "@types/node": "^22.10.2",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "typescript": "^5.7.2"
   }
 }
